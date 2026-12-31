@@ -65,7 +65,12 @@ class Plan:
 
 
 def subnet(vid: int) -> str:
-    """Suggest a router address for a VLAN; every ID gets a /24 of its own."""
+    """Suggest a router address for a VLAN; every ID gets a /24 of its own.
+
+    The ID is the third number where it fits, so VLAN 100 is 192.168.100.0/24.
+    """
+    if vid < 255:  # noqa: PLR2004, the largest number that is usual in an address
+        return f"192.168.{vid}.1"
     return f"10.{vid // 256}.{vid % 256}.1"
 
 

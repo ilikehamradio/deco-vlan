@@ -2,7 +2,7 @@
 
 import pytest
 
-from deco_vlan.plan import Plan, openwrt
+from deco_vlan.plan import Plan, openwrt, subnet
 
 
 @pytest.mark.parametrize(
@@ -36,6 +36,13 @@ def test_damaged_plan_gives_the_default(tmp_path, text):
     file = tmp_path / "plan.json"
     file.write_text(text)
     assert Plan.load(file) == Plan()
+
+
+@pytest.mark.parametrize(
+    ("vid", "address"), [(100, "192.168.100.1"), (200, "192.168.200.1"), (300, "10.1.44.1")]
+)
+def test_subnet_follows_the_vlan_id(vid, address):
+    assert subnet(vid) == address
 
 
 def test_openwrt_has_only_the_chosen_networks():
