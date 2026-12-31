@@ -17,13 +17,15 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from . import __version__, mesh
+from . import __version__, mesh, view
 from .device import Deco, DecoError, KnownHosts, LoginError
 from .mesh import Connect, Status, Step, Unit
+from .plan import Plan
 from .tmp import Opcode, ProtocolError, RequestError
 
 CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 KNOWN_HOSTS = CONFIG_HOME / "deco-vlan" / "known_hosts"
+PLAN_FILE = CONFIG_HOME / "deco-vlan" / "plan.json"
 NETWORKS = {"iot": "IoT", "guest": "Guest"}
 
 app = typer.Typer(
@@ -51,15 +53,22 @@ class Login:
             password = self.password_file.read_text().strip("\r\n")
         else:
             password = typer.prompt("TP-Link ID password", hide_input=True, err=True)
-        known_hosts = KnownHosts(KNOWN_HOSTS, accept_changed=self.new_host_key)
+        return opener(
+            email, password, self.new_host_key, lambda note: err.print(f"[dim]{escape(note)}[/]")
+        )
 
-        def connect(host: str) -> Deco:
-            deco = Deco(host, email, password, known_hosts)
-            if deco.host_key_note:
-                err.print(f"[dim]{host}: {deco.host_key_note}[/]")
-            return deco
 
-        return connect
+def opener(email: str, password: str, new_host_key: bool, note: Step) -> Connect:
+    """Return a function that opens a Deco with these credentials."""
+    known_hosts = KnownHosts(KNOWN_HOSTS, accept_changed=new_host_key)
+
+    def connect(host: str) -> Deco:
+        deco = Deco(host, email, password, known_hosts)
+        if deco.host_key_note:
+            note(f"{host}: {deco.host_key_note}")
+        return deco
+
+    return connect
 
 
 class Switch(str, Enum):
@@ -138,6 +147,19 @@ def options(
 
 
 @app.command()
+def ui(
+    ctx: typer.Context,
+    host: Annotated[
+        str, typer.Argument(metavar="[HOST]", help="Address of any Deco.", show_default=False)
+    ] = "",
+) -> None:
+    """Open the terminal interface to plan, try and install the VLANs."""
+    from .tui import DecoVlanApp  # noqa: PLC0415, slow to load and only needed here
+
+    DecoVlanApp(opener, PLAN_FILE, host, ctx.obj.email or "").run()
+
+
+@app.command()
 def status(ctx: typer.Context, host: AnyHost, only: Only = None) -> None:
     """Show every unit of the mesh and what its watcher is doing."""
     show(discover(ctx, host, only))
@@ -156,15 +178,38 @@ def install(  # noqa: PLR0913, PLR0917, one parameter per command line option
 
     A network that is given no VLAN ID stays in, or returns to, the LAN.
     """
-    if iot is None and guest is None:
-        fail("give at least one of --iot and --guest")
-    if iot == guest:
-        fail("the two networks need different VLAN IDs")
+    check_ids(iot, guest)
     units = discover(ctx, host, only)
     check(units, force)
     with progress() as step:
         mesh.install(units, iot, guest, step)
     show(units)
+
+
+@app.command()
+def trial(  # noqa: PLR0913, PLR0917, one parameter per command line option
+    ctx: typer.Context,
+    host: OneHost,
+    iot: Annotated[int | None, vlan("IoT")] = None,
+    guest: Annotated[int | None, vlan("guest")] = None,
+    force: Force = False,
+    stop: Annotated[bool, typer.Option("--stop", help="Undo a running trial.")] = False,
+) -> None:
+    """Try the VLANs on one unit without installing. A reboot of the unit ends the trial."""
+    if not stop:
+        check_ids(iot, guest)
+    units = discover(ctx, host, [host])
+    if not units:
+        fail(f"{host} is not in the mesh device list")
+    if stop:
+        with progress() as step:
+            mesh.stop_trial(units[0], step)
+        out.print(f"{host}  trial undone")
+        return
+    check(units, force)
+    with progress() as step:
+        report = mesh.start_trial(units[0], iot, guest, step)
+    out.print(escape(report))
 
 
 @app.command()
@@ -236,6 +281,13 @@ def discover(ctx: typer.Context, host: str, only: list[str] | None) -> list[Unit
         return mesh.discover(host, connect, only or ())
 
 
+def check_ids(iot: int | None, guest: int | None) -> None:
+    if iot is None and guest is None:
+        fail("give at least one of --iot and --guest")
+    if errors := Plan(iot=iot, guest=guest).errors():
+        fail("; ".join(errors))
+
+
 def check(units: list[Unit], force: bool) -> None:
     """Report what speaks against installing, and stop unless it may be overridden."""
     problems = mesh.problems(units)
@@ -267,8 +319,9 @@ def show(units: list[Unit]) -> None:
     for name, ids in shown.items():
         table.add_column(f"{NETWORKS[name]} {ids}", no_wrap=True)
     for unit, state in zip(units, states, strict=True):
-        cells = [unit.ip, role(unit), device(unit), watcher(state), uplink(state)]
-        table.add_row(*cells, *(radios(state, name) for name in shown))
+        cells = [unit.ip, view.role(unit), view.device(unit), view.watcher(state)]
+        cells.append(view.uplink(state))
+        table.add_row(*cells, *(view.radios(state, name) for name in shown))
     out.print(table)
 
 
@@ -276,55 +329,6 @@ def vlan_ids(states: list[Status], name: str) -> str:
     """Give the VLAN ID a network has across the units, or all of them if the units differ."""
     ids = {network.vlan for state in states if (network := state.network(name))}
     return "/".join(map(str, sorted(ids)))
-
-
-def role(unit: Unit) -> str:
-    """Say where the unit sits in the mesh: main, on a cable, or so many wireless hops out."""
-    if unit.main:
-        return "main"
-    if unit.wired_backhaul:
-        return "wired"
-    return f"{unit.level} hop{'' if unit.level == 1 else 's'}"
-
-
-def uplink(state: Status) -> str:
-    if not state.alive:
-        return ""
-    return state.uplink or "[red]none[/]"
-
-
-def device(unit: Unit) -> str:
-    text = f"{unit.model} v{unit.hardware} {unit.firmware.split()[0]}"
-    return text if unit.tested else f"{text} [yellow](untested)[/]"
-
-
-def watcher(state: Status) -> str:
-    if not state.installed:
-        return "[dim]not installed[/]"
-    if not state.alive:
-        return "[red]not running[/]"
-    text = f"[green]{state.state}[/]" if state.state == "active" else f"[yellow]{state.state}[/]"
-    if state.version != __version__:
-        text += f" [yellow](version {escape(state.version)})[/]"
-    return text
-
-
-def radios(state: Status, name: str) -> str:
-    """List the radios of a network: green in the VLAN bridge, red when still in the LAN."""
-    network = state.network(name)
-    if not state.alive:
-        return ""
-    if network is None:
-        return "[yellow]not set up[/]"
-    if not network.radios:
-        return "[dim]switched off[/]"
-    text = " ".join(
-        f"[green]{radio}[/]" if radio in network.members else f"[red]{radio} (in the LAN)[/]"
-        for radio in network.radios
-    )
-    if name == "guest" and not network.isolated:
-        text += " [yellow](local access)[/]"
-    return text
 
 
 def fail(message: str) -> NoReturn:

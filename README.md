@@ -19,6 +19,12 @@ This is alpha software that runs on one network, the author's.
 |---|---|---|---|
 | Deco BE63 | V2.6 | 1.3.5 Build 26071712 | Wi-Fi over one and two hops, and a cable to a switch |
 
+| Deco W6000 | not reported by the firmware | 1.6.12 | Wi-Fi over one hop. **Experimental**, see below |
+
+Support for the W6000 was written from the output of real units and is covered by tests, but it
+has not been confirmed on a running mesh yet. The installer treats it as untested. Start with a
+[trial](#trying-it-first).
+
 The installer refuses other models and firmware unless you tell it otherwise. Other
 Qualcomm-based Decos are built the same way and may need little or no change. The architecture
 notes list [what it relies on](docs/architecture.md#what-it-relies-on).
@@ -38,12 +44,32 @@ notes list [what it relies on](docs/architecture.md#what-it-relies-on).
 ## Install
 
 ```sh
-git clone https://github.com/Mewski/deco-vlan.git
+git clone https://github.com/ilikehamradio/deco-vlan.git
 cd deco-vlan
 uv tool install .
 ```
 
 `pipx install .` works as well.
+
+## Terminal interface
+
+```sh
+deco-vlan ui
+```
+
+![The terminal interface](docs/ui.svg)
+
+Choose which networks get a VLAN and which ID each one uses. The plan is checked as you type,
+and the tabs show the switch port settings and an example OpenWrt configuration that go with it.
+From the same screen you can see every Deco, try the plan on one of them, install it on all of
+them, and uninstall it. Everything that changes a Deco asks first.
+
+`Ctrl+S` saves the plan to `~/.config/deco-vlan/plan.json`. It holds the VLAN IDs and the address
+of the Deco. The e-mail address and the password are never saved. You can also plan offline,
+without connecting.
+
+The main network has a VLAN ID in the plan too, but the Decos do not tag it. The ID is the one
+your switch gives to untagged frames.
 
 ## Usage
 
@@ -69,6 +95,19 @@ The password is never taken from the command line.
 
 Two more commands help when you look around a Deco. `deco-vlan run HOST 'command'` runs a shell
 command as root, and `deco-vlan read HOST /path` prints a file.
+
+### Trying it first
+
+`trial` runs the same script on one Deco from RAM. Nothing is installed, and a reboot of that Deco
+ends the trial.
+
+```sh
+deco-vlan trial 192.168.1.20 --iot 70
+deco-vlan trial 192.168.1.20 --stop
+```
+
+Start with the main Deco. A satellite's VLANs pass through it, so they have no path before it
+runs too. On models that are not in the table above, add `--force`.
 
 ### Installing
 
