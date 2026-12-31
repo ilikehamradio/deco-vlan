@@ -8,8 +8,17 @@ access point mode it bridges both into the same LAN as everything else and offer
 setting. With `deco-vlan` each network leaves the Decos as tagged 802.1Q frames, so your own
 router decides what those devices may reach.
 
-Nothing is flashed. The stock firmware, the Deco app and the mesh keep working. `deco-vlan` adds
-one shell script to each Deco and a line of configuration that starts it at boot.
+> [!WARNING]
+> **Use at your own risk.** This unofficial tool runs commands as root on your Decos.
+> A permanent install changes their startup configuration. You could lose network access,
+> expose devices to other networks, or need to factory-reset your Decos. Back up your
+> settings and make sure you can recover access before installing.
+>
+> This software is provided **as is**, without warranty. To the extent permitted by law,
+> the authors and contributors disclaim liability for any loss or damage arising from
+> its use. See the [license](LICENSE).
+
+`deco-vlan` leaves the stock firmware in place and installs a script that runs at boot.
 
 ## One-file setup
 
