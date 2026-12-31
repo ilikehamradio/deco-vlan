@@ -11,23 +11,46 @@ router decides what those devices may reach.
 Nothing is flashed. The stock firmware, the Deco app and the mesh keep working. `deco-vlan` adds
 one shell script to each Deco and a line of configuration that starts it at boot.
 
-## Status
+## One-file setup
 
-This is alpha software that runs on one network, the author's.
+Download [setup-decos.sh](setup-decos.sh) on a computer connected to your main LAN.
+Use Bash with either uv or Python 3.10+ with venv and pip. The script includes the Deco
+software and installs Python dependencies in an isolated environment. You can run it
+without cloning this repository or signing in to your router.
 
-| Model | Hardware | Firmware | Backhaul |
-|---|---|---|---|
-| Deco BE63 | V2.6 | 1.3.5 Build 26071712 | Wi-Fi over one and two hops, and a cable to a switch |
+Enable the IoT and Guest SSIDs in the Deco app. Configure your router and switch first
+using the [network requirements](#requirements). The script changes only the Decos.
+Main stays untagged. The defaults are IoT VLAN 100 and Guest VLAN 200.
 
-| Deco W6000 | not reported by the firmware | 1.6.12 | Wi-Fi over one hop. **Experimental**, see below |
+```bash
+bash setup-decos.sh
+```
 
-Support for the W6000 was written from the output of real units and is covered by tests, but it
-has not been confirmed on a running mesh yet. The installer treats it as untested. Start with a
-[trial](#trying-it-first).
+Verify the suggested address belongs to your Deco before entering the owner's TP-Link ID.
+The script tries local Deco hostnames and, on Linux, checks the names of cached IPv4
+neighbors. If no names are available, enter the address of any one Deco. The script reads
+the mesh list from that unit and checks compatibility before asking to install.
 
-The installer refuses other models and firmware unless you tell it otherwise. Other
-Qualcomm-based Decos are built the same way and may need little or no change. The architecture
-notes list [what it relies on](docs/architecture.md#what-it-relies-on).
+The installer skips active permanent installations with matching VLANs. If installation
+stops partway through, fix the reported issue and rerun the script. Check the IP address,
+internet access and isolation on both SSIDs after installation.
+
+Preview the changes without installing, or supply one known Deco and custom VLAN IDs.
+
+```bash
+bash setup-decos.sh --dry-run
+bash setup-decos.sh --host 192.0.2.20 --iot 70 --guest 80
+```
+
+## Compatibility
+
+| Model | Reported hardware | Firmware |
+|---|---|---|
+| Deco BE63 | 2 | 1.3.5 Build 26071712 Rel. 18941 |
+| Deco W6000 | unknown | 1.6.12 Build 20260513 Rel. 20500 |
+
+The standalone installer requires a supported build on every unit. W6000 reboot
+persistence and guest-to-guest isolation still need verification.
 
 ## Requirements
 
@@ -36,57 +59,31 @@ notes list [what it relies on](docs/architecture.md#what-it-relies-on).
   tagged. The main Deco always is on a cable.
 - Loop protection is switched off on those switch ports. That means spanning tree, BPDU guard
   and loop detection.
-- Your router serves those VLANs.
+- Your router serves both VLANs with DHCP, DNS (DHCP option 6), routing and firewall rules.
 - You have the TP-Link ID that owns the Decos. It is the only credential, and nothing works
   without it.
-- You have a computer on the same LAN with Python 3.10 or newer.
+- You have a computer on the same LAN with Bash and either uv or Python 3.10+.
 
-## Install
+## Optional CLI
 
-```sh
-git clone https://github.com/ilikehamradio/deco-vlan.git
-cd deco-vlan
-uv tool install .
-```
-
-`pipx install .` works as well.
-
-## Terminal interface
-
-```sh
-deco-vlan ui
-```
-
-![The terminal interface](docs/ui.svg)
-
-Choose which networks get a VLAN and which ID each one uses. The plan is checked as you type,
-and the tabs show the switch port settings and an example OpenWrt configuration that go with it.
-From the same screen you can see every Deco, try the plan on one of them, install it on all of
-them, and uninstall it. Everything that changes a Deco asks first.
-
-`Ctrl+S` saves the plan to `~/.config/deco-vlan/plan.json`. It holds the VLAN IDs and the address
-of the Deco. The e-mail address and the password are never saved. You can also plan offline,
-without connecting.
-
-The main network has a VLAN ID in the plan too, but the Decos do not tag it. The ID is the one
-your switch gives to untagged frames.
+From a local checkout, run `uv tool install .` or `pipx install .` to install the CLI.
 
 ## Usage
 
 Point any command at one Deco, and the rest of the mesh is found from it.
 
 ```sh
-deco-vlan status 192.168.1.20
-deco-vlan auto-update 192.168.1.20 off
-deco-vlan install 192.168.1.20 --iot 70 --guest 80
-deco-vlan uninstall 192.168.1.20
+deco-vlan status 192.0.2.20
+deco-vlan auto-update 192.0.2.20 off
+deco-vlan install 192.0.2.20 --iot 70 --guest 80
+deco-vlan uninstall 192.0.2.20
 ```
 
 ```text
 Unit          Role    Device         Watcher  Uplink  IoT 70  Guest 80
-192.168.1.20  main    BE63 v2 1.3.5  active   eth0.1  ath08   ath01 ath11
-192.168.1.21  1 hop   BE63 v2 1.3.5  active   ath23   ath08   ath01 ath11
-192.168.1.22  2 hops  BE63 v2 1.3.5  active   ath23   ath08   ath01 ath11
+192.0.2.20  main    BE63 v2 1.3.5  active   eth0.1  ath08   ath01 ath11
+192.0.2.21  1 hop   BE63 v2 1.3.5  active   ath23   ath08   ath01 ath11
+192.0.2.22  2 hops  BE63 v2 1.3.5  active   ath23   ath08   ath01 ath11
 ```
 
 The command asks for the e-mail address and password of the TP-Link ID. To skip the questions,
@@ -102,8 +99,8 @@ command as root, and `deco-vlan read HOST /path` prints a file.
 ends the trial.
 
 ```sh
-deco-vlan trial 192.168.1.20 --iot 70
-deco-vlan trial 192.168.1.20 --stop
+deco-vlan trial 192.0.2.20 --iot 70
+deco-vlan trial 192.0.2.20 --stop
 ```
 
 Start with the main Deco. A satellite's VLANs pass through it, so they have no path before it
@@ -159,7 +156,7 @@ contact and refuses to send the password to a Deco whose key has changed. After 
 restarted, and only then, add `--new-host-key` once.
 
 ```sh
-deco-vlan --new-host-key status 192.168.1.20
+deco-vlan --new-host-key status 192.0.2.20
 ```
 
 ### Firmware updates
@@ -203,6 +200,8 @@ through the built-in Ethernet switch to the uplink port. A watcher keeps all of 
 each step on another model.
 
 ## Development
+
+Regenerate the standalone script with `python3 tools/build_setup.py` after source changes.
 
 ```sh
 uv sync

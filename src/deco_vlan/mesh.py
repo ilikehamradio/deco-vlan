@@ -16,8 +16,15 @@ INSTALL_DIR = "/tp_data/user_data/deco-vlan"
 STAGE_DIR = "/tmp/deco-vlan-stage"
 STATUS_FILE = "/tmp/deco-vlan.status"
 TRIAL_DIR = "/tmp/deco-vlan-trial"
+# Older trial scripts return 1 when Guest was disabled and released last.
+# Release only configured networks and retain the trial files on failure.
 STOP_TRIAL = (
-    f"sh {TRIAL_DIR}/deco-vlan.sh release; rc=$?; rm -rf {TRIAL_DIR} {STATUS_FILE}; exit $rc"
+    f"cd {TRIAL_DIR} || exit 1; "
+    "set --; "
+    "grep -q '^IOT_VLAN=[0-9]' config && set -- iot; "
+    'grep -q "^GUEST_VLAN=[0-9]" config && set -- "$@" guest; '
+    f'[ "$#" -gt 0 ] && sh {TRIAL_DIR}/deco-vlan.sh release "$@" && '
+    f"cd / && rm -rf {TRIAL_DIR} {STATUS_FILE}"
 )
 MESH_LIST = "/tmp/sync-server/mesh_dev_list"
 
@@ -26,7 +33,10 @@ MESH_LIST = "/tmp/sync-server/mesh_dev_list"
 STALE = 45
 
 # (model, hardware version) -> firmware versions this has been run on.
-TESTED = {("BE63", "2"): ["1.3.5 Build 26071712 Rel. 18941"]}
+TESTED = {
+    ("BE63", "2"): ["1.3.5 Build 26071712 Rel. 18941"],
+    ("W6000", "?"): ["1.6.12 Build 20260513 Rel. 20500"],
+}
 
 Connect = Callable[[str], Deco]
 Step = Callable[[str], None]
@@ -94,6 +104,19 @@ class Status:
 
     def network(self, name: str) -> Network | None:
         return next((network for network in self.networks if network.name == name), None)
+
+
+def configured(state: Status, iot: int, guest: int) -> bool:
+    """Require permanent, live bridges with their radios and upstream links attached."""
+    if state.trial or not state.installed or not state.ready:
+        return False
+    for name, vid in (("iot", iot), ("guest", guest)):
+        network = state.network(name)
+        if not network or network.vlan != vid or not network.radios:
+            return False
+        if not set(network.radios).issubset(network.members):
+            return False
+    return True
 
 
 def _fields(line: str) -> dict[str, str]:

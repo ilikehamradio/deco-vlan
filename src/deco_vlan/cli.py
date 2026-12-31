@@ -17,7 +17,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from . import __version__, mesh, view
+from . import __version__, lan, mesh, view
 from .device import Deco, DecoError, KnownHosts, LoginError
 from .mesh import Connect, Status, Step, Unit
 from .plan import Plan
@@ -25,7 +25,6 @@ from .tmp import Opcode, ProtocolError, RequestError
 
 CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 KNOWN_HOSTS = CONFIG_HOME / "deco-vlan" / "known_hosts"
-PLAN_FILE = CONFIG_HOME / "deco-vlan" / "plan.json"
 NETWORKS = {"iot": "IoT", "guest": "Guest"}
 
 app = typer.Typer(
@@ -147,16 +146,44 @@ def options(
 
 
 @app.command()
-def ui(
+def setup(
     ctx: typer.Context,
-    host: Annotated[
-        str, typer.Argument(metavar="[HOST]", help="Address of any Deco.", show_default=False)
-    ] = "",
+    host: Annotated[str, typer.Option(help="IP of any Deco. Defaults to local discovery.")] = "",
+    iot: Annotated[int, vlan("IoT")] = 100,
+    guest: Annotated[int, vlan("guest")] = 200,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
 ) -> None:
-    """Open the terminal interface to plan, try and install the VLANs."""
-    from .tui import DecoVlanApp  # noqa: PLC0415, slow to load and only needed here
+    """Discover a compatible mesh and configure both networks."""
+    check_ids(iot, guest)
+    if not host:
+        host = choose_host()
+    units = discover(ctx, host, None)
+    if len({u.ip for u in units}) != len(units) or sum(u.main for u in units) != 1:
+        fail("Incomplete or ambiguous mesh list. Check connectivity to the main Deco.")
+    check(units, force=False)
+    show(units)
+    pending = [u for u in units if not mesh.configured(u.status(), iot, guest)]
+    if not pending:
+        out.print(f"All Decos already have IoT {iot} and Guest {guest} active.")
+        return
+    out.print(f"Main untagged, IoT {iot}, Guest {guest}.")
+    out.print("Permanent install needed on " + ", ".join(u.ip for u in pending))
+    if dry_run:
+        return
+    typer.confirm("Install now? Wi-Fi clients may disconnect briefly", abort=True)
+    mesh.install(pending, iot, guest, lambda message: out.print(escape(message)))
+    show(units)
+    failed = [u.ip for u in units if not mesh.configured(u.status(), iot, guest)]
+    if failed:
+        fail("Could not verify both networks on " + ", ".join(failed))
 
-    DecoVlanApp(opener, PLAN_FILE, host, ctx.obj.email or "").run()
+
+def choose_host() -> str:
+    out.print("Looking for Decos on this LAN...")
+    hosts = lan.candidates()
+    if hosts:
+        out.print("Possible Deco addresses: " + ", ".join(hosts))
+    return str(typer.prompt("Verify or enter one Deco IP", default=hosts[0] if hosts else None))
 
 
 @app.command()

@@ -460,7 +460,7 @@ release() {
         log "removed $BR"
     fi
     [ "$BR" = br-guest ] && legacy && wall_down
-    [ -n "$VID" ] && switch_vlan ''
+    [ -z "$VID" ] || switch_vlan ''
 }
 
 # ------------------------------------------------------------------------ the watcher

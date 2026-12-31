@@ -4,3 +4,10 @@ __pycache__/
 .ruff_cache/
 dist/
 .mypy_cache/
+
+# Local notes, credentials and saved device settings
+*.local.md
+.env
+.env.*
+/plan.json
+/known_hosts

@@ -112,7 +112,7 @@ GUARD = """
 ROUTER="{router}" BR=br-guest ISOLATE={isolate}
 log() {{ :; }}
 cat() {{ echo 0x3; }}
-brctl() {{ printf '  {port}\\ta4:f8:ff:1e:ae:60\\tno\\t   0.11\\n'; }}
+brctl() {{ printf '  {port}\\t02:ab:cd:ef:ab:cd\\tno\\t   0.11\\n'; }}
 tc() {{ case "$1 $2" in "filter show") {shown} ;; "qdisc del") return 1 ;; *) echo "$*" ;; esac; }}
 guard eth1.80
 """
@@ -122,7 +122,7 @@ guard eth1.80
 def guard(run, tmp_path):
     """Run the filter for guests on an uplink that is bridge port 3, with tc recorded."""
     router = tmp_path / "gw_mac"
-    router.write_text("A4:F8:FF:1E:AE:60\n")
+    router.write_text("02:AB:CD:EF:AB:CD\n")
 
     def guard(isolate=1, port=3, shown=":"):
         code = GUARD.format(router=router, isolate=isolate, port=port, shown=shown)
@@ -135,7 +135,7 @@ def test_isolated_network_hears_only_the_router_through_its_uplink(guard):
     rule = "filter add dev eth1.80 parent ffff: prio {} protocol all u32 match {}"
     assert guard() == [
         "qdisc add dev eth1.80 handle ffff: ingress",
-        rule.format(1, "u32 0xa4f8ff1e 0xffffffff at -8 match u16 0xae60 0xffff at -4 action ok"),
+        rule.format(1, "u32 0x02abcdef 0xffffffff at -8 match u16 0xabcd 0xffff at -4 action ok"),
         rule.format(2, "u32 0 0 at 0 action drop"),
     ]
 
@@ -149,7 +149,7 @@ def test_no_filter_for_a_network_that_is_not_isolated(guard):
 
 
 def test_filter_that_is_in_place_is_left_alone(guard):
-    shown = "echo 'match a4f8ff1e/ffffffff at -8'; echo 'match ae600000/ffff0000 at -4'"
+    shown = "echo 'match 02abcdef/ffffffff at -8'; echo 'match abcd0000/ffff0000 at -4'"
     assert guard(shown=shown) == []
 
 
@@ -199,3 +199,18 @@ def test_vlan_ids_are_read_from_a_configuration_file(run, tmp_path):
     (tmp_path / "config").write_text("IOT_VLAN=70\nGUEST_VLAN=\nVERSION=1\n")
     code = f'echo "[$(configured {tmp_path}/config iot)][$(configured {tmp_path}/config guest)]"'
     assert run(code) == "[70][]"
+
+
+def test_release_iot_only_trial(run):
+    assert (
+        run("""
+        stop() { :; }
+        refresh() { :; }
+        exists() { return 1; }
+        legacy() { return 1; }
+        switch_vlan() { echo "$VID"; }
+        IOT_VLAN=100
+        release_networks
+    """)
+        == "100"
+    )

@@ -1,4 +1,4 @@
-"""How the state of a unit is put into words, for the tables of both interfaces."""
+"""How the state of a unit is put into words, for the status table."""
 
 from rich.markup import escape
 
